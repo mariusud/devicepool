@@ -22,6 +22,14 @@ const MORE_MACS_HELP = helpSection('More Macs', [
     usage: ['devicepool join <broker-url> --token <token> [--warm 1] [--max N]', '[--android <avd>] [--phones]'],
     about: ['offer this Mac\'s simulators through that broker'],
   },
+  {
+    usage: ['devicepool join <broker-url> --token <token> --workspace NAME', '--repo PATH --bundle-id ID --scheme S --xcode-workspace PATH', '[--native-path P]... [--dev-client-url URL] [--once]'],
+    about: ['offer one simulator as that workspace, from inside', 'a workspace VM; --once exits after the first lease'],
+  },
+  {
+    usage: ['devicepool vms --image NAME [--warm 1] [--max 1] [--memory-gb 8]', '[--headroom-gb 2] [--cpus N] [--dir NAME:PATH[:ro]]...'],
+    about: ['keep workspace VMs cloned from the Tart VM NAME', 'running, and delete each one when it stops; Ctrl-C', 'stops and deletes the ones it started'],
+  },
   { usage: 'devicepool export <file.tar>', about: ['copy accounts, tokens, history, builds, recordings'] },
   { usage: 'devicepool import <file.tar>', about: ['start a new broker from an export'] },
 ]);

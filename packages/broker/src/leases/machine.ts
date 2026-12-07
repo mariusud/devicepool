@@ -40,6 +40,7 @@ export type PoolDevice = {
   build: string | null;
   platform?: Platform;
   image?: string;
+  workspace?: string;
 };
 
 export const DEFAULTS = {
@@ -126,6 +127,9 @@ export function matches(cls: DeviceClass, device: PoolDevice): boolean {
     return false;
   }
   if ((cls.image?.toLowerCase() ?? null) !== (device.image?.toLowerCase() ?? null)) {
+    return false;
+  }
+  if ((cls.workspace?.toLowerCase() ?? null) !== (device.workspace?.toLowerCase() ?? null)) {
     return false;
   }
   return true;

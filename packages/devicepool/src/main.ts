@@ -14,6 +14,7 @@ import { brokerAddress } from '@devicepool/agent';
 import { installCrashHandlers } from './crash.ts';
 import { exportData, importData } from './backup.ts';
 import { brokerOnly, doctor, joinBroker, joinToken, printChecks, up } from './up.ts';
+import { vmsCommand, workspaceFrom } from './vms.ts';
 
 async function main(): Promise<void> {
   process.env.PATH = [...new Set([...(process.env.PATH ?? '').split(':').filter(Boolean), ...daemonPath(homedir(), dirname(process.execPath)).split(':')])].join(':');
@@ -81,10 +82,15 @@ async function main(): Promise<void> {
       } catch (err) {
         throw usageError(err instanceof Error ? err.message : String(err));
       }
+      const workspace = workspaceFrom(values);
       installCrashHandlers();
-      await joinBroker({ url, token, ...(warm !== undefined ? { warm } : {}), ...(max !== undefined ? { max } : {}), ...(values.android ? { android: values.android } : {}), ...(values.phones ? { phones: true } : {}) });
+      await joinBroker({ url, token, ...(warm !== undefined ? { warm } : {}), ...(max !== undefined ? { max } : {}), ...(values.android ? { android: values.android } : {}), ...(values.phones ? { phones: true } : {}), ...(workspace ? { workspace } : {}), ...(values.once ? { once: true } : {}) });
       return;
     }
+    case 'vms':
+      installCrashHandlers();
+      await vmsCommand(rest);
+      return;
     case 'run': {
       if (rest[0] === 'maestro') {
         await runMaestroCommand(rest.slice(1));

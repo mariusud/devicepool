@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Booking, BookingWindow, DeviceClass, DeviceState, Hold, LeaseEndReason, LeaseEnding, LeaseLimits, Op, Platform, Priority } from '@devicepool/protocol';
-import { isAndroid, normalizeActions } from '@devicepool/protocol';
+import { CHECKOUT_TIMEOUT_MS, EXEC_DEFAULT_S, EXEC_MAX_S, isAndroid, isWorkspaceName, normalizeActions } from '@devicepool/protocol';
 import type { Principal } from '../auth.ts';
 import type { Db, TokenPriorityRow } from '../db.ts';
 import type { Hosts } from '../hosts.ts';
@@ -11,6 +11,8 @@ import { brokerTimeZone, closedWindows, DEFAULT_CI_FLOOR, holdsDue, MAX_HOLD_MS,
 import { capsFromEnv, leaseLimits, type Caps } from './limits.ts';
 import * as m from './machine.ts';
 import { limitsOf, priorityOf, seconds } from './tokens.ts';
+
+const OP_TOUCH_MS = 30_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -48,6 +50,22 @@ export type LeaseView = {
 
 type Status = { via: string | null; activity: string | null; activityAt: number | null };
 
+export function opTimeout(o: Op): number {
+  switch (o.op) {
+    case 'maestro':
+      return 31 * 60_000;
+    case 'install':
+    case 'recordStop':
+      return 300_000;
+    case 'checkout':
+      return CHECKOUT_TIMEOUT_MS + 60_000;
+    case 'exec':
+      return (Math.min(o.timeoutS ?? EXEC_DEFAULT_S, EXEC_MAX_S) + 30) * 1000;
+    default:
+      return 60_000;
+  }
+}
+
 export function describeOp(o: Op): string | null {
   switch (o.op) {
     case 'actions': {
@@ -74,6 +92,10 @@ export function describeOp(o: Op): string | null {
       return `Running ${o.tests.length ? o.tests.join(', ').slice(0, 60) : 'tests'}`;
     case 'useMetro':
       return 'Connected to Metro';
+    case 'checkout':
+      return `Checked out ${o.pr !== undefined ? `PR #${o.pr}` : o.ref.slice(0, 60)}`;
+    case 'exec':
+      return 'Ran a command in the workspace';
     default:
       return null;
   }
@@ -119,6 +141,9 @@ export class Leases {
     if (booking && asked.image && booking.class.image && asked.image.toLowerCase() !== booking.class.image.toLowerCase()) {
       throw new ApiError(400, 'NOT_IN_BOOKING', `This token leases from ${booking.name}, which holds image ${booking.class.image}, not ${asked.image}.`);
     }
+    if (asked.workspace !== undefined && !isWorkspaceName(asked.workspace)) {
+      throw new ApiError(400, 'BAD_WORKSPACE', '`workspace` is a short name of letters, digits, dots, dashes and underscores, such as "bison".');
+    }
     const cls: DeviceClass = booking ? { ...asked, ...booking.class } : asked;
     const idleMs = seconds(opts.idleSeconds, 'idleSeconds');
     const maxMs = seconds(opts.maxSeconds, 'maxSeconds');
@@ -140,7 +165,7 @@ export class Leases {
         throw failed;
       }
       for (const o of this.hosts.offers()) {
-        if ((o.platform ?? 'ios-simulator') === 'ios-simulator' && !o.image) {
+        if ((o.platform ?? 'ios-simulator') === 'ios-simulator' && !o.image && !o.workspace) {
           offers.push({ ...o, image: declared.name });
         }
       }
@@ -149,7 +174,7 @@ export class Leases {
       throw new ApiError(503, 'NO_DEVICES', 'No Mac with devices is connected.', 'Run `devicepool up` on a Mac, or check that the Macs you have are still running it.');
     }
     if (!offers.some((o) => m.matches(cls, { deviceId: '', ...o, build: null }))) {
-      const offered = [...new Set(offers.map((o) => `${o.model} (${isAndroid(o.platform) ? 'Android' : 'iOS'} ${o.os}${o.image ? `, image ${o.image}` : ''})`))].join(', ');
+      const offered = [...new Set(offers.map((o) => `${o.model} (${isAndroid(o.platform) ? 'Android' : 'iOS'} ${o.os}${o.image ? `, image ${o.image}` : ''}${o.workspace ? `, workspace ${o.workspace}` : ''})`))].join(', ');
       throw new ApiError(404, 'NO_MATCHING_DEVICE', `No device matches ${describeClass(cls)}.`, `Devices on offer: ${offered}.`);
     }
     const lease = m.newLease(
@@ -418,12 +443,25 @@ export class Leases {
       status.activity = activity;
       status.activityAt = startedAt;
     }
-    const timeout = body.op === 'maestro' ? 31 * 60_000 : body.op === 'install' || body.op === 'recordStop' ? 300_000 : 60_000;
+    if ((body.op === 'checkout' || body.op === 'exec') && !lease.class.workspace) {
+      throw new ApiError(409, 'NOT_A_WORKSPACE', `${body.op === 'checkout' ? 'Checking out code' : 'Running commands'} works only on a workspace lease.`, 'Lease one with a `workspace` in the class, such as {"class": {"workspace": "bison"}}.');
+    }
+    const timeout = opTimeout(body);
+    // A long op, like a checkout that rebuilds the app, is use: it must not let the lease go idle.
+    const keepAlive = isHolder
+      ? setInterval(() => {
+          const current = this.db.getLease(lease.id);
+          if (current?.state === 'active') {
+            this.guard(`lease ${lease.id}`, () => this.db.updateLease(m.touch(current, this.now())));
+          }
+        }, OP_TOUCH_MS)
+      : undefined;
     const res = await this.hosts
       .request(deviceId, (rid) => ({ type: 'op', id: rid, leaseId: this.hostLeaseId(lease), body }), timeout)
       .catch((err: Error & { code?: string }) => {
         throw new ApiError(502, err.code ?? 'HOST_ERROR', err.message);
-      });
+      })
+      .finally(() => clearInterval(keepAlive));
     if (!res.ok) {
       throw new ApiError(422, res.error.code, res.error.message);
     }
@@ -504,7 +542,7 @@ export class Leases {
 
       const used = this.db.usedDeviceIds();
       const all = this.hosts.devices().filter((d) => d.connected);
-      const asPool = (d: (typeof all)[number]): PlanDevice => ({ deviceId: d.deviceId, model: d.model, os: d.os, build: null, platform: d.platform ?? 'ios-simulator', hostId: d.hostId, ...(d.image ? { image: d.image } : {}) });
+      const asPool = (d: (typeof all)[number]): PlanDevice => ({ deviceId: d.deviceId, model: d.model, os: d.os, build: null, platform: d.platform ?? 'ios-simulator', hostId: d.hostId, ...(d.image ? { image: d.image } : {}), ...(d.workspace ? { workspace: d.workspace } : {}) });
       const queued = this.db.leasesIn(['queued']);
       const current = this.db.leasesIn(['preparing', 'active']);
       const holds = this.db.holds();
@@ -560,7 +598,7 @@ export class Leases {
         });
       }
       const assigned = new Set(result.assignments.map((a) => a.leaseId));
-      const want = [...new Set(queued.filter((l) => !assigned.has(l.id) && (l.class.platform ?? 'ios-simulator') === 'ios-simulator').map((l) => l.class.image ?? ''))]
+      const want = [...new Set(queued.filter((l) => !assigned.has(l.id) && !l.class.workspace && (l.class.platform ?? 'ios-simulator') === 'ios-simulator').map((l) => l.class.image ?? ''))]
         .map((image) => (image ? { image } : {}));
       const wantKey = JSON.stringify(want);
       if (want.length || wantKey !== this.lastWant) {
@@ -691,6 +729,6 @@ export function describeClass(cls: DeviceClass): string {
   const system = isAndroid(cls.platform) ? 'Android' : 'iOS';
   const kinds = { 'ios-simulator': 'an iOS simulator', 'android-emulator': 'an Android emulator', 'android-device': 'an Android phone' } satisfies Record<Platform, string>;
   const kind = cls.platform && !cls.model && !cls.os ? kinds[cls.platform] : null;
-  const parts = [kind, cls.model, cls.os && `${system} ${cls.os}`, cls.build && `with ${cls.build}`, cls.image && `image ${cls.image}`].filter(Boolean);
+  const parts = [kind, cls.model, cls.os && `${system} ${cls.os}`, cls.build && `with ${cls.build}`, cls.image && `image ${cls.image}`, cls.workspace && `workspace ${cls.workspace}`].filter(Boolean);
   return parts.length ? parts.join(', ') : 'any device';
 }

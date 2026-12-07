@@ -6,7 +6,11 @@ export const UP_OPTIONS = { port: { type: 'string' }, warm: { type: 'string' }, 
 
 export const BROKER_OPTIONS = { port: { type: 'string' }, url: { type: 'string' }, host: { type: 'string' } } satisfies Options;
 
-export const JOIN_OPTIONS = { token: { type: 'string' }, warm: { type: 'string' }, max: { type: 'string' }, android: { type: 'string' }, phones: { type: 'boolean' } } satisfies Options;
+export const WORKSPACE_OPTIONS = { workspace: { type: 'string' }, repo: { type: 'string' }, 'bundle-id': { type: 'string' }, scheme: { type: 'string' }, 'xcode-workspace': { type: 'string' }, 'native-path': { type: 'string', multiple: true }, 'dev-client-url': { type: 'string' }, once: { type: 'boolean' } } satisfies Options;
+
+export const JOIN_OPTIONS = { token: { type: 'string' }, warm: { type: 'string' }, max: { type: 'string' }, android: { type: 'string' }, phones: { type: 'boolean' }, ...WORKSPACE_OPTIONS } satisfies Options;
+
+export const VMS_OPTIONS = { image: { type: 'string' }, warm: { type: 'string' }, max: { type: 'string' }, 'memory-gb': { type: 'string' }, 'headroom-gb': { type: 'string' }, cpus: { type: 'string' }, dir: { type: 'string', multiple: true } } satisfies Options;
 
 export const RUN_IOS_OPTIONS = { app: { type: 'string' }, build: { type: 'string' }, port: { type: 'string', multiple: true }, scheme: { type: 'string' }, model: { type: 'string' }, lease: { type: 'string' } } satisfies Options;
 
@@ -56,6 +60,7 @@ export const OPTION_TABLES: Record<string, Options> = {
   up: UP_OPTIONS,
   broker: BROKER_OPTIONS,
   join: JOIN_OPTIONS,
+  vms: VMS_OPTIONS,
   'run ios': RUN_IOS_OPTIONS,
   'run android': RUN_ANDROID_OPTIONS,
   'run maestro': RUN_MAESTRO_OPTIONS,

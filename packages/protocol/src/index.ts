@@ -15,6 +15,8 @@ export type DeviceClass = {
   os?: string;
   build?: string;
   image?: string;
+  /** Only a device offered for this workspace matches, and a class without one never matches a workspace device. */
+  workspace?: string;
 };
 
 export type DeviceImage = {
@@ -170,6 +172,7 @@ export type AgentDevice = {
   state: 'ready' | 'busy' | 'wiping' | 'quarantined';
   platform?: Platform;
   image?: string;
+  workspace?: string;
   note?: string;
 };
 
@@ -182,7 +185,7 @@ export type AgentMessage =
       hostName: string;
       versions: Record<string, string>;
       memoryBytes: number;
-      offers: { model: string; os: string; platform?: Platform; image?: string }[];
+      offers: { model: string; os: string; platform?: Platform; image?: string; workspace?: string }[];
       devices: AgentDevice[];
       leases: string[];
     }

@@ -12,7 +12,7 @@ export type Host = {
   name: string;
   versions: Record<string, string>;
   memoryBytes: number;
-  offers: { model: string; os: string; platform?: Platform; image?: string }[];
+  offers: { model: string; os: string; platform?: Platform; image?: string; workspace?: string }[];
   devices: AgentDevice[];
   connected: boolean;
   lostAt: number | null;
@@ -55,10 +55,10 @@ function readDevices(v: unknown): AgentDevice[] | null {
     if (state !== 'ready' && state !== 'busy' && state !== 'wiping' && state !== 'quarantined') {
       return null;
     }
-    if ((d.platform !== undefined && !isPlatform(d.platform)) || (d.image !== undefined && typeof d.image !== 'string') || (d.note !== undefined && typeof d.note !== 'string')) {
+    if ((d.platform !== undefined && !isPlatform(d.platform)) || (d.image !== undefined && typeof d.image !== 'string') || (d.workspace !== undefined && typeof d.workspace !== 'string') || (d.note !== undefined && typeof d.note !== 'string')) {
       return null;
     }
-    out.push({ deviceId: d.deviceId, model: d.model, os: d.os, state, ...(d.platform ? { platform: d.platform } : {}), ...(d.image ? { image: d.image } : {}), ...(d.note ? { note: d.note } : {}) });
+    out.push({ deviceId: d.deviceId, model: d.model, os: d.os, state, ...(d.platform ? { platform: d.platform } : {}), ...(d.image ? { image: d.image } : {}), ...(d.workspace ? { workspace: d.workspace } : {}), ...(d.note ? { note: d.note } : {}) });
   }
   return out;
 }
@@ -72,10 +72,10 @@ function readOffers(v: unknown): Host['offers'] | null {
     if (!isRecord(o) || typeof o.model !== 'string' || typeof o.os !== 'string') {
       return null;
     }
-    if ((o.platform !== undefined && !isPlatform(o.platform)) || (o.image !== undefined && typeof o.image !== 'string')) {
+    if ((o.platform !== undefined && !isPlatform(o.platform)) || (o.image !== undefined && typeof o.image !== 'string') || (o.workspace !== undefined && typeof o.workspace !== 'string')) {
       return null;
     }
-    out.push({ model: o.model, os: o.os, ...(o.platform ? { platform: o.platform } : {}), ...(o.image ? { image: o.image } : {}) });
+    out.push({ model: o.model, os: o.os, ...(o.platform ? { platform: o.platform } : {}), ...(o.image ? { image: o.image } : {}), ...(o.workspace ? { workspace: o.workspace } : {}) });
   }
   return out;
 }

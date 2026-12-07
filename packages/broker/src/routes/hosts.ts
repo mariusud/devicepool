@@ -11,6 +11,7 @@ route('GET', '/v1/devices', (_req, res, ctx) => {
       model: d.model,
       os: d.os,
       image: d.image ?? null,
+      workspace: d.workspace ?? null,
       host: d.hostName,
       state: !d.connected ? 'offline' : held.has(d.deviceId) ? 'leased' : d.state,
       capture: captureOf(d),

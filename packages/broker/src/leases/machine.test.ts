@@ -193,6 +193,22 @@ test('a device class picks iOS or Android; devices without a platform are iOS si
   assert.equal(matches({}, pixel), true);
 });
 
+test('a workspace lease takes only a device of that workspace, and no other lease takes one', () => {
+  const workspace: PoolDevice = { ...iphone, deviceId: 'w', workspace: 'bison' };
+  const imaged: PoolDevice = { ...iphone, deviceId: 'i', image: 'bison' };
+  assert.equal(matches({ workspace: 'bison' }, workspace), true);
+  assert.equal(matches({ workspace: 'Bison', model: 'iphone 17' }, workspace), true);
+  assert.equal(matches({ workspace: 'bison' }, iphone), false);
+  assert.equal(matches({ workspace: 'bison' }, imaged), false);
+  assert.equal(matches({ workspace: 'other' }, workspace), false);
+  assert.equal(matches({}, workspace), false);
+  assert.equal(matches({ image: 'bison' }, workspace), false);
+  assert.equal(matches({ platform: 'ios-simulator' }, workspace), false);
+  const queued = [lease('plain'), lease('ws', 0, { class: { workspace: 'bison' } })];
+  const out = schedule({ queued, ready: [workspace, iphone], activeByTeam: new Map(), activeByPrincipal: new Map(), quotaByTeam: new Map() });
+  assert.deepEqual(out, [{ leaseId: 'plain', deviceId: 'd1' }, { leaseId: 'ws', deviceId: 'w' }]);
+});
+
 test('a phone is leased only by a class that asks for one', () => {
   const phone: PoolDevice = { deviceId: 'p', model: 'Pixel 8a', os: '16', build: null, platform: 'android-device' };
   assert.equal(matches({}, phone), false);

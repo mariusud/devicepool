@@ -8,6 +8,7 @@ import { Db, mintHostToken, oidcFromEnv, s3FromEnv, startBroker, type OidcConfig
 import type { AgentMessage, BrokerMessage } from '@devicepool/protocol';
 import { CONFIG_FILE, isStaleLogin, savedConfig } from './client/index.ts';
 import { doctor, printChecks, smokeCheck } from './doctor.ts';
+import type { Workspace } from './vms.ts';
 
 const run = promisify(execFile);
 
@@ -163,7 +164,7 @@ export function joinToken(): string {
   }
 }
 
-export async function joinBroker(opts: { url: string; token: string; warm?: number; max?: number; android?: string; phones?: boolean }): Promise<void> {
+export async function joinBroker(opts: { url: string; token: string; warm?: number; max?: number; android?: string; phones?: boolean; workspace?: Workspace; once?: boolean }): Promise<void> {
   console.log('Checking this Mac...');
   const checks = await doctor();
   printChecks(checks);
@@ -181,11 +182,16 @@ export async function joinBroker(opts: { url: string; token: string; warm?: numb
     url: opts.url,
     token: opts.token,
     log,
-    make: (send, brokerUrl) => new Agent({ send, brokerUrl, log, ...(opts.warm !== undefined ? { warm: opts.warm } : {}), ...(opts.max !== undefined ? { maxDevices: opts.max } : {}) }),
+    make: (send, brokerUrl) =>
+      new Agent({ send, brokerUrl, log, ...(opts.warm !== undefined ? { warm: opts.warm } : {}), ...(opts.max !== undefined ? { maxDevices: opts.max } : {}), ...(opts.workspace ? { workspace: opts.workspace } : {}), ...(opts.once ? { once: true } : {}) }),
   }).catch(fail);
   const avd = opts.android;
   const droid = avd || opts.phones ? await joinFleet({ url: opts.url, token: opts.token, log, make: (send, brokerUrl) => new AndroidAgent({ send, brokerUrl, ...(avd ? { avd } : {}), ...(opts.phones ? { phones: true } : {}), log }) }).catch(fail) : null;
-  console.log(`\nThis Mac offers up to ${ios.agent.maxDevices} simulators${droid && avd ? ` and ${droid.agent.maxDevices} Android emulators` : ''}${opts.phones ? ' and the Android phones on USB' : ''} to ${opts.url}. Press Ctrl-C to stop; leased devices are deleted.`);
+  if (opts.workspace) {
+    console.log(`\nThis Mac offers the ${opts.workspace.name} workspace to ${opts.url}${opts.once ? ' for one lease' : ''}. Press Ctrl-C to stop.`);
+  } else {
+    console.log(`\nThis Mac offers up to ${ios.agent.maxDevices} simulators${droid && avd ? ` and ${droid.agent.maxDevices} Android emulators` : ''}${opts.phones ? ' and the Android phones on USB' : ''} to ${opts.url}. Press Ctrl-C to stop; leased devices are deleted.`);
+  }
   const stop = async (): Promise<void> => {
     console.log('\nStopping: deleting devices...');
     await droid?.stop();

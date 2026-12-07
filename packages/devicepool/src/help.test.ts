@@ -21,7 +21,7 @@ test('every option a parser accepts is in the help for its command', () => {
 });
 
 test('the help names every command', () => {
-  for (const command of ['up', 'doctor', 'broker', 'join-token', 'join', 'export', 'import', 'run ios', 'run android', 'run maestro', 'run xcuitest', 'run espresso', 'night open', 'night close', 'night list', 'night report', 'login', 'connect', 'book', 'bookings', 'held', 'devices', 'lease', 'attach', 'keepalive', 'tests', 'images', 'image set', 'image refresh', 'image capture', 'image secret', 'image rm', 'screenshot', 'ui', 'tap', 'type', 'install', 'launch', 'open-url', 'push', 'permission', 'location', 'appearance', 'language', 'dev-menu', 'record', 'recordings', 'watch', 'release']) {
+  for (const command of ['up', 'doctor', 'broker', 'join-token', 'join', 'vms', 'export', 'import', 'run ios', 'run android', 'run maestro', 'run xcuitest', 'run espresso', 'night open', 'night close', 'night list', 'night report', 'login', 'connect', 'book', 'bookings', 'held', 'devices', 'lease', 'attach', 'keepalive', 'tests', 'images', 'image set', 'image refresh', 'image capture', 'image secret', 'image rm', 'screenshot', 'ui', 'tap', 'type', 'install', 'launch', 'open-url', 'push', 'permission', 'location', 'appearance', 'language', 'dev-menu', 'record', 'recordings', 'watch', 'release']) {
     assert.ok(commandBlocks(HELP, command), `the help has no entry for devicepool ${command}`);
   }
 });

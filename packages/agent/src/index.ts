@@ -32,6 +32,7 @@ import { overdue } from './connect.ts';
 import { acquireLock, releaseOnExit } from './lock.ts';
 import { Tunnels } from './tunnels.ts';
 import { xcuitest } from './xcuitest.ts';
+import { Workspace, type WorkspaceOptions } from './workspace.ts';
 
 const run = promisify(execFile);
 
@@ -42,9 +43,13 @@ export type AgentOptions = {
   warm?: number;
   model?: string;
   brokerUrl: string;
+  /** Offer the one simulator of a workspace VM (repo checkout, debug build, Metro) instead of a pool of clones. */
+  workspace?: WorkspaceOptions;
+  /** Exit with code 0 once the first lease ends. */
+  once?: boolean;
 };
 
-type Device = AgentDevice & { leaseId: string | null; screen: Frame | null };
+type Device = AgentDevice & { leaseId: string | null; screen: Frame | null; simName?: string };
 
 type Golden = { udid: string; model: string; os: string };
 
@@ -120,6 +125,8 @@ export class Agent {
   private tunnels: Tunnels;
   private recordings = new Map<string, Recording>();
   private tools = new LeaseTools();
+  private workspace: Workspace | null;
+  private workspaceOffer: { model: string; os: string; workspace: string } | null = null;
   readonly maxDevices: number;
   readonly warm: number;
 
@@ -131,6 +138,7 @@ export class Agent {
     this.maxDevices = opts.maxDevices ?? defaultMaxDevices();
     this.warm = Math.min(opts.warm ?? 1, this.maxDevices);
     this.tunnels = new Tunnels(opts.send);
+    this.workspace = opts.workspace ? new Workspace(opts.workspace, { confirmOpen: confirmOpenPrompt }) : null;
   }
 
   private log(line: string): void {
@@ -154,6 +162,10 @@ export class Agent {
     this.releaseLock = releaseOnExit(acquireLock(join(dirname(sim.SOCKET_DIR), `${basename(sim.SOCKET_DIR)}.lock`)));
     sim.screenBinary().catch((err: Error) => this.log(`${err.message} Streams will use the idb video stream, or JPEG if that fails too.`));
     await sim.stopLeftoverCompanions();
+    if (this.workspace) {
+      await this.startWorkspace(this.workspace);
+      return;
+    }
     for (const d of await sim.listOwned()) {
       if (!d.name.startsWith(`${sim.NAME_PREFIX}golden-`)) {
         this.log(`Deleting leftover device ${d.name}`);
@@ -166,7 +178,32 @@ export class Agent {
     this.background('Filling the pool', this.fill());
   }
 
+  /** The VM is thrown away after its lease, so its simulator is used as it is: no golden, no clones, no wipe. */
+  private async startWorkspace(ws: Workspace): Promise<void> {
+    const found = await ws.simulator();
+    await sim.boot(found.udid);
+    const name = ws.opts.name;
+    this.workspaceOffer = { model: found.name, os: found.os, workspace: name };
+    this.devices.set(found.udid, { deviceId: found.udid, model: found.name, os: found.os, workspace: name, simName: found.name, state: 'ready', leaseId: null, screen: null });
+    this.log(`Workspace ${name} ready: ${found.name}, iOS ${found.os}, repo ${ws.opts.repo}`);
+    await this.hello();
+    this.background(`Opening ${ws.opts.bundleId}`, ws.open(found.udid));
+  }
+
   async hello(): Promise<void> {
+    if (this.workspaceOffer) {
+      this.opts.send({
+        type: 'hello',
+        protocol: PROTOCOL_VERSION,
+        hostName: hostname(),
+        versions: await sim.versions(),
+        memoryBytes: totalmem(),
+        offers: [this.workspaceOffer],
+        devices: this.inventory(),
+        leases: [...this.devices.values()].flatMap((d) => (d.leaseId ? [d.leaseId] : [])),
+      });
+      return;
+    }
     if (!this.golden) {
       return;
     }
@@ -204,6 +241,9 @@ export class Agent {
       await this.endStreams(leaseId);
     }
     for (const d of this.devices.values()) {
+      if (this.workspace) {
+        continue;
+      }
       await sim.shutdown(d.deviceId).catch(() => {});
       await sim.remove(d.deviceId).catch(() => {});
     }
@@ -340,7 +380,7 @@ export class Agent {
   }
 
   private inventory(): (AgentDevice & { capture: sim.CapturePath | null })[] {
-    return [...this.devices.values()].map(({ deviceId, model, os, state, image }) => ({ deviceId, model, os, state, image, capture: sim.capturePath(deviceId) }));
+    return [...this.devices.values()].map(({ deviceId, model, os, state, image, workspace }) => ({ deviceId, model, os, state, image, ...(workspace ? { workspace } : {}), capture: sim.capturePath(deviceId) }));
   }
 
   private publish(): void {
@@ -348,6 +388,9 @@ export class Agent {
   }
 
   private async fill(): Promise<void> {
+    if (this.workspace) {
+      return;
+    }
     this.background('Retiring old images', this.retireGoldens());
     if (this.isFilling || this.isStopped || !this.golden) {
       return;
@@ -429,6 +472,8 @@ export class Agent {
       this.publish();
       this.opts.send({ type: 'response', id: m.id, ok: true });
       this.background('Filling the pool', this.fill());
+    } else if ((m.type === 'pool' || m.type === 'images') && this.workspace) {
+      return;
     } else if (m.type === 'pool') {
       this.wanted = m.want.map((w) => w.image);
       this.background('Making room for a waiting lease', this.makeRoom());
@@ -667,9 +712,36 @@ export class Agent {
     this.tools.close(leaseId);
     await this.endStreams(leaseId).catch((err: unknown) => this.log(`Could not stop the streams of lease ${leaseId}: ${err instanceof Error ? err.message : String(err)}`));
     const d = this.held(leaseId);
-    if (d) {
-      await this.wipe(d);
+    if (!d) {
+      return;
     }
+    if (this.workspace) {
+      await this.endWorkspaceLease(d);
+      return;
+    }
+    await this.wipe(d);
+    if (this.opts.once) {
+      await this.exitOnce();
+    }
+  }
+
+  private async endWorkspaceLease(d: Device): Promise<void> {
+    d.leaseId = null;
+    if (this.opts.once) {
+      d.state = 'wiping';
+      this.publish();
+      await this.exitOnce();
+      return;
+    }
+    d.state = 'ready';
+    this.publish();
+  }
+
+  private async exitOnce(): Promise<void> {
+    this.log('The lease ended and this host serves one lease only. Stopping.');
+    await this.stop();
+    // Give the last inventory message time to reach the broker.
+    setTimeout(() => process.exit(0), 500);
   }
 
   private async streamJpeg(leaseId: string): Promise<void> {
@@ -824,6 +896,9 @@ export class Agent {
         await this.finishRecording(leaseId);
         return {};
       case 'capture': {
+        if (this.workspace) {
+          throw new OpError('NOT_ON_WORKSPACE', 'A workspace device lives in a VM that is thrown away, so it cannot be saved as an image.');
+        }
         if (!this.golden) {
           throw new OpError('NO_GOLDEN', 'This Mac has no base device yet.');
         }
@@ -854,7 +929,18 @@ export class Agent {
         return sim.orientation();
       case 'gesture':
         return sim.multiTouch();
+      case 'checkout':
+        return { result: await this.requireWorkspace().checkout(udid, body) };
+      case 'exec':
+        return { result: await this.requireWorkspace().exec(body.command, body.timeoutS) };
     }
+  }
+
+  private requireWorkspace(): Workspace {
+    if (!this.workspace) {
+      throw new OpError('NOT_A_WORKSPACE', 'This device is a plain simulator with no repository. Lease a workspace device for checkouts and commands.');
+    }
+    return this.workspace;
   }
 
   private js(d: Device): JsTools {
@@ -862,7 +948,7 @@ export class Agent {
     return this.tools.js(leaseId, {
       port: () => this.tunnels.port(leaseId),
       matchDevice: async () => {
-        const name = await sim.deviceName(d.deviceId).catch(() => '');
+        const name = d.simName ?? (await sim.deviceName(d.deviceId).catch(() => ''));
         return (listed) => name !== '' && listed === name;
       },
     });
@@ -945,6 +1031,31 @@ export class Agent {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+}
+
+/** Where iOS puts the Open button of its one-line "Open in <app>?" alert, as a share of the screen. */
+const OPEN_BUTTON: [number, number] = [0.685, 0.5425];
+
+/** confirmOpenPrompt taps Open on iOS's "Open in <app>?" alert. Inside a VM the element tree cannot
+ * be read while that alert is up, so a failed read is taken as the alert and its button is tapped
+ * where iOS draws it. */
+async function confirmOpenPrompt(udid: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, 1_500));
+  const timeout = new Promise<null>((r) => setTimeout(() => r(null), 5_000));
+  const ui = await Promise.race([sim.describe(udid).catch(() => null), timeout]);
+  const open = ui?.nodes.find((n) => n.label === 'Open' && /button/i.test(n.role));
+  if (open) {
+    await sim.tap(udid, open.frame.x + open.frame.width / 2, open.frame.y + open.frame.height / 2);
+    return;
+  }
+  if (ui) {
+    return;
+  }
+  // Taps are in points; iPhone screenshots are at 3x.
+  const png = await sim.screenshot(udid).catch(() => null);
+  if (png && png.length > 24) {
+    await sim.tap(udid, (png.readUInt32BE(16) / 3) * OPEN_BUTTON[0], (png.readUInt32BE(20) / 3) * OPEN_BUTTON[1]);
   }
 }
 

@@ -30,7 +30,7 @@ import type { JsTools } from './drivers/cdp.ts';
 import { ToolError } from './drivers/tool-error.ts';
 import { overdue } from './connect.ts';
 import { acquireLock, releaseOnExit } from './lock.ts';
-import { Tunnels } from './tunnels.ts';
+import { METRO_PORT, registerWithDnsSd, Tunnels } from './tunnels.ts';
 import { xcuitest } from './xcuitest.ts';
 import { Workspace, type WorkspaceOptions } from './workspace.ts';
 
@@ -137,7 +137,7 @@ export class Agent {
     this.opts = opts;
     this.maxDevices = opts.maxDevices ?? defaultMaxDevices();
     this.warm = Math.min(opts.warm ?? 1, this.maxDevices);
-    this.tunnels = new Tunnels(opts.send);
+    this.tunnels = new Tunnels(opts.send, { shared: { port: METRO_PORT, register: registerWithDnsSd } });
     this.workspace = opts.workspace ? new Workspace(opts.workspace, { confirmOpen: confirmOpenPrompt }) : null;
   }
 

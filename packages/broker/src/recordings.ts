@@ -447,7 +447,11 @@ export function boundRequest(e: NetworkEntry): NetworkEntry {
   return out;
 }
 
-function point(p: [number, number]): string {
+// Ops reach the timeline as the client sent them, so a point may be missing or malformed.
+function point(p: unknown): string {
+  if (!Array.isArray(p) || typeof p[0] !== 'number' || typeof p[1] !== 'number') {
+    return 'at no valid point';
+  }
   return `(${Math.round(p[0] * 100)}%, ${Math.round(p[1] * 100)}%)`;
 }
 

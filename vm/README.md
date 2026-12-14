@@ -37,6 +37,13 @@ another path to change that. Other Packer variables, such as `cpu_count` or
 to `devicepool-bison-old` and the new one to `devicepool-bison`. Run it nightly
 from cron or a LaunchAgent. Leases already running keep their own clones.
 
+`nightly.sh` is the script to run nightly. It stops the `com.devicepool.vms`
+supervisor to free a VM slot, runs `build.sh`, and starts the supervisor again
+however the build ends. A build that runs over `BUILD_TIMEOUT_MINUTES` (240 by
+default, waiting for a slot included) is stopped with everything it started, and
+the unfinished `devicepool-bison-new` VM is deleted. The same happens when the
+nightly job is booted out while it builds.
+
 ## Run
 
 ```sh

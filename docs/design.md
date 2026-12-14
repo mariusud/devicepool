@@ -638,6 +638,12 @@ Extra ports (`devicepool run --port 4000`) are listened on at the same number wh
 a free port otherwise, since another lease on the Mac may hold it; on Android, `adb reverse` gives
 each emulator the number asked for.
 
+On iOS the agent also listens on `localhost:8081` while it has a tunnel, and sends each connection
+to the lease its Host header names, `dp-<lease>.local`, which the agent registers as loopback on
+that Mac only. The tunnel's `ready` message gives this name and the URL to open, so Metro can run
+on 8081 before the lease exists ([decision 0017](decisions/0017-one-metro-port-per-mac-routed-by-host-name.md)).
+The agent skips this when something on the Mac already answers on 8081.
+
 ### Tokens for one lease
 
 A lease token (`POST /v1/leases/:id/tokens`) is a member token with the lease's id on it. The

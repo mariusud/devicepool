@@ -122,7 +122,7 @@ export function attachTunnels(db: Db, hosts: Hosts, leases: Leases): Upgrades {
             ws.close(4002, res.error.message.slice(0, 120));
             return;
           }
-          ws.send(JSON.stringify({ type: 'ready', ...(res.result as { port: number; ports?: Record<string, number> }) }));
+          ws.send(JSON.stringify({ type: 'ready', ...(res.result as { port: number; ports?: Record<string, number>; hostname?: string; url?: string }) }));
         } catch (err) {
           ws.close(4002, (err instanceof Error ? err.message : String(err)).slice(0, 120));
         }
